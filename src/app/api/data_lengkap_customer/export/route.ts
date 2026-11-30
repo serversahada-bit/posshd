@@ -5,6 +5,7 @@ import { splitRegionParts } from '@/lib/address';
 import { calculateShippingMultiplier, normalizeCourierKey } from '@/lib/shippingWeight';
 import { buildDateTimeRangeCondition, resolveOrderViewColumn } from '@/lib/dateTimeRangeFilter';
 import { buildOrderExportFilterSummary, getDateRangeFromRows, logExportActivity } from '@/lib/exportLog';
+import { buildBulkSearchCondition, normalizeBulkSearchCodes } from '@/lib/bulkOrderSearch';
 
 export const dynamic = 'force-dynamic';
 
@@ -181,6 +182,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const { sort, startDate, startTime, endDate, endTime, status, creatorName, warehouseId, courierName, selectedIds } = body;
+    const bulkCodes = normalizeBulkSearchCodes(body.bulkCodes);
     const statusList: string[] = Array.isArray(status) ? status.filter(Boolean) : (status ? [status] : []);
     const creatorNameList: string[] = Array.isArray(creatorName) ? creatorName.filter(Boolean) : (creatorName ? [creatorName] : []);
     const warehouseIdList: string[] = Array.isArray(warehouseId) ? warehouseId.filter(Boolean) : (warehouseId ? [warehouseId] : []);
@@ -286,6 +288,11 @@ export async function POST(request: Request) {
       } else {
         conditionQuery += ` AND 1=0`;
       }
+    } else if (bulkCodes.length > 0) {
+      // Mode "Cari Banyak" di halaman: ekspor hanya hasil pencarian itu, filter lain diabaikan.
+      const bulkSearch = buildBulkSearchCondition(bulkCodes, 'order_code', 'tracking_number');
+      conditionQuery += bulkSearch.conditionQuery;
+      params.push(...bulkSearch.params);
     } else {
       const dateRange = buildDateTimeRangeCondition(viewColumn, { startDate, startTime, endDate, endTime });
       conditionQuery += dateRange.conditionQuery;
@@ -850,7 +857,7 @@ export async function POST(request: Request) {
     const timestampName = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 
     const fallbackDateRange = getDateRangeFromRows(orders, (order) => order.created_at);
-    const filterSummary = await buildOrderExportFilterSummary({ sort: viewColumn, startDate, startTime, endDate, endTime, status, creatorName, warehouseId, courierName, selectedIds }, fallbackDateRange);
+    const filterSummary = await buildOrderExportFilterSummary({ sort: viewColumn, startDate, startTime, endDate, endTime, status, creatorName, warehouseId, courierName, selectedIds, bulkCodes }, fallbackDateRange);
     await logExportActivity({
       request,
       target: 'Data Lengkap Customer',

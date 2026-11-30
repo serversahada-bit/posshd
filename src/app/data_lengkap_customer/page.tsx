@@ -1,13 +1,17 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, Download, Upload, Trash2, FileSpreadsheet, Search, Edit, Truck, SlidersHorizontal, X, ExternalLink } from 'lucide-react';
+import { Loader2, Download, Upload, Trash2, FileSpreadsheet, Search, Edit, Truck, SlidersHorizontal, X, ExternalLink, ListChecks, Copy } from 'lucide-react';
 import Swal from 'sweetalert2';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Select, { components, type MultiValueProps } from 'react-select';
 
 import { useAuth } from '@/contexts/AuthContext';
+import { MAX_BULK_SEARCH_CODES, MAX_BULK_SEARCH_ROWS, findMissingBulkCodes, parseBulkSearchInput } from '@/lib/bulkOrderSearch';
+
+// Teks yang wajib diketik persis untuk menjalankan Ubah Status Massal (mencegah salah klik).
+const BULK_STATUS_CONFIRM_TEXT = 'UBAH STATUS MASSAL';
 
 type OrderItem = {
   order_id: number;
@@ -151,6 +155,13 @@ export default function OlahanPage() {
   const [courierFilter, setCourierFilter] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
 
+  // "Cari Banyak Resi / ID Order": kode yang sedang aktif (kosong = mode biasa) dan isi kotak teks di modal.
+  // Isi kotak teks sengaja tidak dikosongkan saat modal ditutup supaya bisa diubah lagi.
+  const [bulkCodes, setBulkCodes] = useState<string[]>([]);
+  const [bulkInput, setBulkInput] = useState('');
+  const [isBulkSearchModalOpen, setIsBulkSearchModalOpen] = useState(false);
+  const isBulkSearch = bulkCodes.length > 0;
+
   // Draft copies edited inside the filter modal; only committed to the real filters on "Terapkan".
   const [draftStartDate, setDraftStartDate] = useState('');
   const [draftEndDate, setDraftEndDate] = useState('');
@@ -183,19 +194,30 @@ export default function OlahanPage() {
     try {
       const query = new URLSearchParams();
       query.append('sort', sortBy);
-      if (startDate) query.append('start_date', startDate);
-      if (endDate) query.append('end_date', endDate);
-      if (startDate && startTime) query.append('start_time', startTime);
-      if (endDate && endTime) query.append('end_time', endTime);
-      statusFilter.forEach((value) => query.append('status', value));
-      creatorFilter.forEach((value) => query.append('creator_name', value));
-      warehouseFilter.forEach((value) => query.append('warehouse_id', value));
-      courierFilter.forEach((value) => query.append('courier_name', value));
-      if (searchQuery) query.append('search', searchQuery);
-      query.append('limit', String(PAGE_SIZE));
+      if (bulkCodes.length === 0) {
+        if (startDate) query.append('start_date', startDate);
+        if (endDate) query.append('end_date', endDate);
+        if (startDate && startTime) query.append('start_time', startTime);
+        if (endDate && endTime) query.append('end_time', endTime);
+        statusFilter.forEach((value) => query.append('status', value));
+        creatorFilter.forEach((value) => query.append('creator_name', value));
+        warehouseFilter.forEach((value) => query.append('warehouse_id', value));
+        courierFilter.forEach((value) => query.append('courier_name', value));
+        if (searchQuery) query.append('search', searchQuery);
+      }
+      // Mode Cari Banyak memuat semua hasil sekaligus supaya "pilih semua" mencentang semuanya.
+      query.append('limit', String(bulkCodes.length > 0 ? MAX_BULK_SEARCH_ROWS : PAGE_SIZE));
       query.append('offset', String(offsetValue));
 
-      const res = await fetch('/api/olahan?' + query.toString(), { cache: 'no-store' });
+      // Daftar kode Cari Banyak bisa ratusan, terlalu panjang untuk URL, jadi dikirim lewat POST.
+      const res = bulkCodes.length > 0
+        ? await fetch('/api/olahan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: query.toString(), codes: bulkCodes }),
+            cache: 'no-store',
+          })
+        : await fetch('/api/olahan?' + query.toString(), { cache: 'no-store' });
       const json: OlahanResponse = await res.json();
 
       if (json.status !== 'success' || !json.data) {
@@ -215,7 +237,7 @@ export default function OlahanPage() {
         setTotal(null);
       }
     }
-  }, [creatorFilter, endDate, endTime, sortBy, startDate, startTime, statusFilter, warehouseFilter, courierFilter, searchQuery]);
+  }, [creatorFilter, endDate, endTime, sortBy, startDate, startTime, statusFilter, warehouseFilter, courierFilter, searchQuery, bulkCodes]);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -385,13 +407,26 @@ export default function OlahanPage() {
     }
 
     const selectedLabel = statusOptions.find((item) => item.value === bulkStatus)?.label ?? bulkStatus;
+    // Wajib ketik teks konfirmasi persis (huruf besar), sama seperti pola "HAPUS", supaya tidak terjadi karena salah klik.
     const result = await Swal.fire({
-      title: 'Konfirmasi',
-      text: `Apakah Anda yakin mengubah ${selectedIds.length} pesanan menjadi ${selectedLabel}?`,
-      icon: 'question',
+      title: 'Ubah Status Massal?',
+      html: `Anda akan mengubah <b>${selectedIds.length}</b> pesanan menjadi <b>${selectedLabel}</b>.<br/><br/>Ketik <b>${BULK_STATUS_CONFIRM_TEXT}</b> untuk konfirmasi.`,
+      icon: 'warning',
+      input: 'text',
+      inputPlaceholder: `Ketik ${BULK_STATUS_CONFIRM_TEXT}`,
       showCancelButton: true,
       confirmButtonText: 'Ya, Ubah',
       cancelButtonText: 'Batal',
+      reverseButtons: true,
+      focusCancel: true,
+      preConfirm: (value: string) => {
+        if (value !== BULK_STATUS_CONFIRM_TEXT) {
+          Swal.showValidationMessage(`Ketik "${BULK_STATUS_CONFIRM_TEXT}" (huruf besar) untuk melanjutkan`);
+          return false;
+        }
+
+        return true;
+      },
     });
 
     if (!result.isConfirmed) {
@@ -526,6 +561,7 @@ export default function OlahanPage() {
           warehouseId: warehouseFilter,
           courierName: courierFilter,
           selectedIds: serializeSelectedIds(),
+          bulkCodes,
         }),
       });
 
@@ -559,6 +595,7 @@ export default function OlahanPage() {
           warehouseId: warehouseFilter,
           courierName: courierFilter,
           selectedIds: serializeSelectedIds(),
+          bulkCodes,
         }),
       });
 
@@ -638,6 +675,44 @@ export default function OlahanPage() {
     setWarehouseFilter([]);
     setCourierFilter([]);
     setSearchQuery('');
+  };
+
+  const bulkInputCodes = parseBulkSearchInput(bulkInput);
+  const isBulkInputTooLong = bulkInputCodes.length > MAX_BULK_SEARCH_CODES;
+
+  // Centangan dikosongkan setiap masuk/keluar mode Cari Banyak supaya Ubah Status Massal / Export
+  // tidak ikut memproses pesanan dari daftar sebelumnya yang sudah tidak tampil.
+  const applyBulkSearch = async () => {
+    if (bulkInputCodes.length === 0) {
+      await Swal.fire('Perhatian', 'Tempel minimal satu Resi atau ID Order.', 'warning');
+      return;
+    }
+
+    if (isBulkInputTooLong) {
+      await Swal.fire('Perhatian', `Maksimal ${MAX_BULK_SEARCH_CODES} Resi / ID Order sekali cari.`, 'warning');
+      return;
+    }
+
+    setSelectedIds([]);
+    setLoading(true); // supaya ringkasan "X dari Y ditemukan" tidak sempat dihitung dari data lama
+    setBulkCodes(bulkInputCodes);
+    setIsBulkSearchModalOpen(false);
+  };
+
+  const exitBulkSearch = () => {
+    setSelectedIds([]);
+    setBulkCodes([]);
+  };
+
+  const missingBulkCodes = isBulkSearch && !loading ? findMissingBulkCodes(bulkCodes, data) : [];
+
+  const copyMissingBulkCodes = async () => {
+    try {
+      await navigator.clipboard.writeText(missingBulkCodes.join('\n'));
+      await Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Disalin', showConfirmButton: false, timer: 1500 });
+    } catch {
+      await Swal.fire('Error', 'Gagal menyalin. Salin manual dari daftar.', 'error');
+    }
   };
 
   const handleUploadStatus = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -742,11 +817,11 @@ export default function OlahanPage() {
           <form className="flex-1 flex flex-col md:flex-row gap-4 md:items-end" onSubmit={(event) => { event.preventDefault(); void fetchData(); }}>
             <div className="w-full flex-1">
               <label className="block text-xs font-semibold text-slate-500 mb-1.5">Pencarian</label>
-              <input type="text" placeholder="Nama, WA, atau ID Order" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} className="w-full border border-slate-300 rounded-lg px-4 py-2 focus:ring-1 focus:ring-blue-500 outline-none text-sm placeholder:text-slate-400" />
+              <input type="text" placeholder={isBulkSearch ? 'Nonaktif selama mode Cari Banyak' : 'Nama, WA, atau ID Order'} value={searchQuery} disabled={isBulkSearch} onChange={(event) => setSearchQuery(event.target.value)} className="w-full border border-slate-300 rounded-lg px-4 py-2 focus:ring-1 focus:ring-blue-500 outline-none text-sm placeholder:text-slate-400 disabled:bg-slate-50 disabled:cursor-not-allowed" />
             </div>
             <div className="w-full md:w-56">
               <label className="block text-xs font-semibold text-slate-500 mb-1.5">Tampilan</label>
-              <select value={viewValue} onChange={(event) => handleViewChange(event.target.value)} className="w-full border border-slate-300 rounded-lg px-4 py-2 focus:ring-1 focus:ring-blue-500 outline-none text-sm bg-white">
+              <select value={viewValue} disabled={isBulkSearch} onChange={(event) => handleViewChange(event.target.value)} className="w-full border border-slate-300 rounded-lg px-4 py-2 focus:ring-1 focus:ring-blue-500 outline-none text-sm bg-white disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed">
                 <option value="all">Semua Status</option>
                 <option value="created_at">Create Order</option>
                 <option value="processing_at">Processing At</option>
@@ -754,16 +829,27 @@ export default function OlahanPage() {
                 <option value="problem">Problem{problemCount ? ` (${problemCount})` : ''}</option>
               </select>
             </div>
-            <div className="flex gap-2 w-full md:w-auto">
-              <button type="button" onClick={openFilterModal} className="relative inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold border border-slate-300 text-slate-600 hover:bg-slate-50 transition-colors w-full md:w-auto justify-center">
+            <div className="flex flex-wrap md:flex-nowrap gap-2 w-full md:w-auto">
+              <button
+                type="button"
+                onClick={() => setIsBulkSearchModalOpen(true)}
+                title="Cari banyak Resi atau ID Order sekaligus"
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold border transition-colors w-full md:w-auto justify-center whitespace-nowrap ${
+                  isBulkSearch ? 'border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100' : 'border-slate-300 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <ListChecks className="w-4 h-4" />
+                Cari Banyak{isBulkSearch ? ` (${bulkCodes.length})` : ''}
+              </button>
+              <button type="button" onClick={openFilterModal} disabled={isBulkSearch} title={isBulkSearch ? 'Filter diabaikan selama mode Cari Banyak' : undefined} className="relative inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold border border-slate-300 text-slate-600 hover:bg-slate-50 transition-colors w-full md:w-auto justify-center disabled:opacity-50 disabled:cursor-not-allowed">
                 <SlidersHorizontal className="w-4 h-4" />
                 Filter
                 {activeFilterCount > 0 ? (
                   <span className="absolute -top-2 -right-2 flex items-center justify-center min-w-[1.25rem] h-5 px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold">{activeFilterCount}</span>
                 ) : null}
               </button>
-              <button type="submit" className="bg-slate-800 hover:bg-slate-900 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-sm transition-colors w-full md:w-auto">Cari</button>
-              {hasAnyFilterOrSearch ? (
+              <button type="submit" disabled={isBulkSearch} className="bg-slate-800 hover:bg-slate-900 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-sm transition-colors w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed">Cari</button>
+              {hasAnyFilterOrSearch && !isBulkSearch ? (
                 <button type="button" onClick={clearAllFilters} className="bg-slate-100 hover:bg-slate-200 text-slate-600 px-4 py-2 rounded-lg text-sm font-bold transition-colors w-full md:w-auto">
                   Reset
                 </button>
@@ -829,6 +915,48 @@ export default function OlahanPage() {
         </div>
       </div>
 
+      {isBulkSearch ? (
+        <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50/60 p-4 text-sm">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+            <div className="text-slate-700">
+              <p className="font-bold text-blue-800">Mode Cari Banyak aktif</p>
+              <p className="mt-0.5">
+                {loading ? (
+                  `Mencari ${bulkCodes.length} Resi / ID Order...`
+                ) : (
+                  <>
+                    <strong>{bulkCodes.length - missingBulkCodes.length}</strong> dari <strong>{bulkCodes.length}</strong> Resi / ID Order ditemukan
+                    {' '}({data.length.toLocaleString('id-ID')} pesanan). Filter, Tampilan, dan kotak Pencarian diabaikan selama mode ini aktif.
+                  </>
+                )}
+              </p>
+            </div>
+            <div className="flex gap-2 shrink-0">
+              <button type="button" onClick={() => setIsBulkSearchModalOpen(true)} className="px-3 py-1.5 rounded-lg text-sm font-semibold border border-blue-200 bg-white text-blue-700 hover:bg-blue-50 transition-colors">
+                Ubah Daftar
+              </button>
+              <button type="button" onClick={exitBulkSearch} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold bg-slate-800 text-white hover:bg-slate-900 transition-colors">
+                <X className="w-4 h-4" />
+                Keluar
+              </button>
+            </div>
+          </div>
+          {missingBulkCodes.length > 0 ? (
+            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-semibold text-amber-800">{missingBulkCodes.length} tidak ditemukan</p>
+                <button type="button" onClick={() => void copyMissingBulkCodes()} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border border-amber-300 bg-white text-amber-800 hover:bg-amber-100 transition-colors">
+                  <Copy className="w-3.5 h-3.5" />
+                  Salin
+                </button>
+              </div>
+              <p className="mt-1.5 font-mono text-xs text-amber-900 break-all max-h-24 overflow-y-auto">{missingBulkCodes.join(', ')}</p>
+              <p className="mt-1.5 text-xs text-amber-700">Periksa kemungkinan salah ketik, atau pesanan transfer/free yang masih menunggu di Validasi FAT (belum tampil di Data Lengkap).</p>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="flex-1 bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -859,7 +987,7 @@ export default function OlahanPage() {
                 <tr>
                   <td colSpan={visibleColumnCount} className="text-center py-12">
                     <Search className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-                    <p className="text-slate-500">Belum ada data pesanan yang cocok.</p>
+                    <p className="text-slate-500">{isBulkSearch ? 'Tidak ada pesanan yang cocok dengan daftar Resi / ID Order.' : 'Belum ada data pesanan yang cocok.'}</p>
                   </td>
                 </tr>
               ) : (
@@ -984,6 +1112,46 @@ export default function OlahanPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      ) : null}
+
+      {isBulkSearchModalOpen ? (
+        <div className="fixed inset-0 z-[100] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setIsBulkSearchModalOpen(false)}>
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden flex flex-col max-h-[85vh]" onClick={(event) => event.stopPropagation()}>
+            <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/50 shrink-0">
+              <h3 className="text-lg font-bold text-slate-800">Cari Banyak Resi / ID Order</h3>
+              <button type="button" onClick={() => setIsBulkSearchModalOpen(false)} className="text-slate-400 hover:text-slate-600 transition-colors">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 overflow-y-auto">
+              <p className="text-xs text-slate-500 mb-2">
+                Tempel Resi dan/atau ID Order, satu per baris atau dipisah koma/spasi. Dicocokkan sama persis (huruf besar/kecil tidak berpengaruh), maksimal {MAX_BULK_SEARCH_CODES} sekali cari.
+              </p>
+              <textarea
+                value={bulkInput}
+                onChange={(event) => setBulkInput(event.target.value)}
+                rows={10}
+                autoFocus
+                placeholder={'JX1234567890\n261019RJBEA01\n...'}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono text-sm focus:ring-1 focus:ring-blue-500 outline-none resize-y"
+              />
+              <div className="mt-1.5 flex items-center justify-between text-xs">
+                <span className={isBulkInputTooLong ? 'font-semibold text-red-600' : 'text-slate-500'}>
+                  {bulkInputCodes.length.toLocaleString('id-ID')} kode terbaca{isBulkInputTooLong ? ` (maksimal ${MAX_BULK_SEARCH_CODES})` : ''}
+                </span>
+                {bulkInput ? (
+                  <button type="button" onClick={() => setBulkInput('')} className="font-semibold text-red-500 hover:text-red-600">
+                    Kosongkan
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            <div className="px-6 py-4 border-t border-slate-100 flex justify-end gap-3 bg-slate-50/50 shrink-0">
+              <button type="button" onClick={() => setIsBulkSearchModalOpen(false)} className="px-5 py-2.5 rounded-xl font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors">Batal</button>
+              <button type="button" onClick={() => void applyBulkSearch()} disabled={bulkInputCodes.length === 0 || isBulkInputTooLong} className="px-5 py-2.5 rounded-xl font-semibold text-white bg-slate-800 hover:bg-slate-900 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">Cari</button>
+            </div>
           </div>
         </div>
       ) : null}
