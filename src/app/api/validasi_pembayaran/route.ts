@@ -3,6 +3,8 @@ import { cookies } from 'next/headers';
 import prisma from '@/lib/db';
 import { hasColumn } from '@/lib/orderTimestamps';
 import { logOrderStatusChange } from '@/lib/orderStatusLog';
+import { buildDateTimeRangeCondition } from '@/lib/dateTimeRangeFilter';
+import { buildOrderItemFilterCondition, parseItemMatchMode } from '@/lib/olahanItemFilter';
 
 // Orders still in one of these stages haven't shipped yet, so re-approving their payment after
 // an edit-triggered revalidation can safely restart them at Pending. Cancelled is included since
@@ -16,6 +18,8 @@ type UnvalidatedOrder = {
   order_code: string;
   created_at: Date | string;
   total_payment: bigint | number;
+  created_by_user_id: number | null;
+  warehouse_id: number | null;
   customer_name: string | null;
   payment_id: bigint | number;
   payment_status: string;
@@ -81,16 +85,98 @@ async function createPaymentValidationLog({
   });
 }
 
-export async function GET() {
+// Nilai khusus filter Ekspedisi untuk pesanan yang belum punya kurir (shipment kosong / nama kurir kosong).
+const NO_COURIER = '__none__';
+
+const toPositiveIntList = (values: string[]) =>
+  [...new Set(values.map(Number).filter((value) => Number.isInteger(value) && value > 0))];
+
+// Filter Validasi FAT. Semua kondisi diterapkan pada hasil UNION (alias `combined_orders`, nama yang
+// sama dengan yang diharapkan buildOrderItemFilterCondition) sehingga cukup ditulis sekali untuk 3 sumber.
+function buildFilterCondition(searchParams: URLSearchParams) {
+  const params: Array<string | number> = [];
+  let conditionQuery = '';
+
+  const search = (searchParams.get('search') || '').trim();
+  if (search) {
+    conditionQuery += ' AND order_code LIKE ?';
+    params.push(`%${search}%`);
+  }
+
+  // Tanggal mengikuti kolom "Tanggal & Waktu" di tabel (created_at). Input WIB, jam opsional.
+  const dateRange = buildDateTimeRangeCondition('created_at', {
+    startDate: searchParams.get('start_date') || '',
+    startTime: searchParams.get('start_time') || '',
+    endDate: searchParams.get('end_date') || '',
+    endTime: searchParams.get('end_time') || '',
+  });
+  conditionQuery += dateRange.conditionQuery;
+  params.push(...dateRange.params);
+
+  const creatorIdParams = searchParams.getAll('creator_id').filter(Boolean);
+  if (creatorIdParams.length > 0) {
+    const creatorIds = toPositiveIntList(creatorIdParams);
+    if (creatorIds.length === 0) {
+      conditionQuery += ' AND 1=0';
+    } else {
+      conditionQuery += ` AND created_by_user_id IN (${creatorIds.map(() => '?').join(',')})`;
+      params.push(...creatorIds);
+    }
+  }
+
+  const warehouseIdParams = searchParams.getAll('warehouse_id').filter(Boolean);
+  if (warehouseIdParams.length > 0) {
+    const warehouseIds = toPositiveIntList(warehouseIdParams);
+    if (warehouseIds.length === 0) {
+      conditionQuery += ' AND 1=0';
+    } else {
+      conditionQuery += ` AND warehouse_id IN (${warehouseIds.map(() => '?').join(',')})`;
+      params.push(...warehouseIds);
+    }
+  }
+
+  const courierNames = [...new Set(searchParams.getAll('courier_name').filter(Boolean))];
+  if (courierNames.length > 0) {
+    const namedCouriers = courierNames.filter((name) => name !== NO_COURIER);
+    const courierConditions: string[] = [];
+    if (namedCouriers.length > 0) {
+      courierConditions.push(`courier_name IN (${namedCouriers.map(() => '?').join(',')})`);
+      params.push(...namedCouriers);
+    }
+    if (courierNames.includes(NO_COURIER)) {
+      courierConditions.push(`(courier_name IS NULL OR TRIM(courier_name) = '')`);
+    }
+    conditionQuery += ` AND (${courierConditions.join(' OR ')})`;
+  }
+
+  const itemFilter = buildOrderItemFilterCondition(
+    {
+      productIds: searchParams.getAll('product_id').filter(Boolean),
+      giftNames: searchParams.getAll('gift_name').filter(Boolean),
+      matchMode: parseItemMatchMode(searchParams.get('item_match')),
+    },
+    'combined_orders.order_id',
+  );
+  conditionQuery += itemFilter.conditionQuery;
+  params.push(...itemFilter.params);
+
+  return { conditionQuery, params };
+}
+
+export async function GET(request: NextRequest) {
   try {
-    // We use Prisma's $queryRaw to mimic the UNION ALL query exactly as in POIN.
-    const unvalidatedOrders = await prisma.$queryRaw<UnvalidatedOrder[]>`
+    const filter = buildFilterCondition(request.nextUrl.searchParams);
+
+    // UNION ALL 3 sumber pesanan (mengikuti query asli dari POIN), lalu difilter di luar.
+    const unvalidatedOrders = await prisma.$queryRawUnsafe<UnvalidatedOrder[]>(`
       SELECT * FROM (
           SELECT
               o.id as order_id,
               o.order_code,
               o.created_at,
               o.total_payment,
+              o.created_by_user_id,
+              o.warehouse_id,
               c.name as customer_name,
               p.id as payment_id,
               p.payment_method,
@@ -117,6 +203,8 @@ export async function GET() {
               o.order_code,
               o.created_at,
               o.total_payment,
+              o.created_by_user_id,
+              o.warehouse_id,
               c.name as customer_name,
               p.id as payment_id,
               p.payment_method,
@@ -143,6 +231,8 @@ export async function GET() {
               o.order_code,
               o.created_at,
               o.total_payment,
+              o.created_by_user_id,
+              o.warehouse_id,
               c.name as customer_name,
               p.id as payment_id,
               p.payment_method,
@@ -161,9 +251,10 @@ export async function GET() {
           LEFT JOIN users vu ON vu.id = p.validated_by
           LEFT JOIN shipments_crm s ON o.id = s.order_id
           WHERE p.payment_status != 'paid' AND (p.payment_method = 'bank_transfer' OR (p.payment_method = 'free' AND p.payment_proof_url IS NOT NULL AND p.payment_proof_url != ''))
-      ) as combined_unvalidated
+      ) as combined_orders
+      WHERE 1=1${filter.conditionQuery}
       ORDER BY created_at DESC
-    `;
+    `, ...filter.params);
 
     return NextResponse.json(jsonSafe({ status: 'success', data: unvalidatedOrders }));
   } catch (error: unknown) {
