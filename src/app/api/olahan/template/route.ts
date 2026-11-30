@@ -6,6 +6,7 @@ import { buildDateTimeRangeCondition, resolveOrderViewColumn, type OrderViewColu
 import { buildOrderExportFilterSummary, getDateRangeFromRows, logExportActivity } from '@/lib/exportLog';
 import { buildOrderItemFilterCondition, parseItemMatchMode } from '@/lib/olahanItemFilter';
 import { getOrderTimestampCapabilities } from '@/lib/orderTimestamps';
+import { buildBulkSearchCondition, normalizeBulkSearchCodes } from '@/lib/bulkOrderSearch';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +28,7 @@ const toList = (value: FilterValue): string[] => {
   return value ? [value] : [];
 };
 
-type FilterPayload = { sort?: string; startDate?: string; startTime?: string; endDate?: string; endTime?: string; status?: FilterValue; creatorName?: FilterValue; warehouseId?: FilterValue; paymentMethod?: FilterValue; courierName?: FilterValue; productId?: FilterValue; giftName?: FilterValue; itemMatch?: string; selectedIds?: string };
+type FilterPayload = { sort?: string; startDate?: string; startTime?: string; endDate?: string; endTime?: string; status?: FilterValue; creatorName?: FilterValue; warehouseId?: FilterValue; paymentMethod?: FilterValue; courierName?: FilterValue; productId?: FilterValue; giftName?: FilterValue; itemMatch?: string; selectedIds?: string; bulkCodes?: unknown };
 
 // Kolom waktu hasil query template yang sesuai dengan tiap "Tampilan" di /olahan.
 const viewFilterColumns: Record<OrderViewColumn, string> = {
@@ -51,7 +52,7 @@ const buildViewTimestampSelects = async (tableName: string) => {
   };
 };
 
-const buildCondition = (payload: FilterPayload) => {
+const buildCondition = (payload: FilterPayload, bulkCodes: string[]) => {
   const { sort, startDate, startTime, endDate, endTime, status, creatorName, warehouseId, paymentMethod, courierName, productId, giftName, itemMatch, selectedIds } = payload;
   const statusList = toList(status);
   const creatorNameList = toList(creatorName);
@@ -82,6 +83,12 @@ const buildCondition = (payload: FilterPayload) => {
 
     conditionQuery += pairConditions.length > 0 ? ` AND (${pairConditions.join(' OR ')})` : ' AND 1=0';
     return { conditionQuery, params };
+  }
+
+  // Mode "Cari Banyak" di Data Lengkap: hanya hasil pencarian itu, filter lain diabaikan.
+  if (bulkCodes.length > 0) {
+    const bulkSearch = buildBulkSearchCondition(bulkCodes, 'order_code', 'resi');
+    return { conditionQuery: bulkSearch.conditionQuery, params: bulkSearch.params };
   }
 
   const dateRange = buildDateTimeRangeCondition(viewFilterColumns[resolveOrderViewColumn(sort)], { startDate, startTime, endDate, endTime });
@@ -123,7 +130,8 @@ const buildCondition = (payload: FilterPayload) => {
 export async function POST(request: Request) {
   try {
     const body = await request.json() as FilterPayload;
-    const { conditionQuery, params } = buildCondition(body);
+    const bulkCodes = normalizeBulkSearchCodes(body.bulkCodes);
+    const { conditionQuery, params } = buildCondition(body, bulkCodes);
     const viewColumn = viewFilterColumns[resolveOrderViewColumn(body.sort)];
     const [ordersView, ordersCsoView, ordersCrmView] = await Promise.all([
       buildViewTimestampSelects('orders'),
@@ -136,9 +144,11 @@ export async function POST(request: Request) {
         SELECT o.id as order_id, o.order_code, o.order_status, o.created_at, o.warehouse_id, p.payment_method,
           ${ordersView.createdAt} as view_created_at, ${ordersView.processingAt} as view_processing_at, ${ordersView.lastUpdate} as view_last_update,
           CASE WHEN cu.role = 'admin' THEN NULL ELSE COALESCE(NULLIF(cu.name, ''), NULLIF(cu.email, '')) END as creator_name,
+          s.tracking_number as resi,
           'CSO' as source_table
         FROM orders o
         LEFT JOIN payments p ON o.id = p.order_id
+        LEFT JOIN shipments s ON o.id = s.order_id
         LEFT JOIN users cu ON cu.id = o.created_by_user_id
         WHERE (p.payment_method IS NULL OR p.payment_method NOT IN ('bank_transfer', 'free') OR p.payment_status = 'paid')
 
@@ -147,9 +157,11 @@ export async function POST(request: Request) {
         SELECT o.id as order_id, o.order_code, o.order_status, o.created_at, o.warehouse_id, p.payment_method,
           ${ordersCsoView.createdAt} as view_created_at, ${ordersCsoView.processingAt} as view_processing_at, ${ordersCsoView.lastUpdate} as view_last_update,
           CASE WHEN cu.role = 'admin' THEN NULL ELSE COALESCE(NULLIF(cu.name, ''), NULLIF(cu.email, '')) END as creator_name,
+          s.tracking_number as resi,
           'CSO_AUTO' as source_table
         FROM orders_cso o
         LEFT JOIN payments_cso p ON o.id = p.order_id
+        LEFT JOIN shipments_cso s ON o.id = s.order_id
         LEFT JOIN users cu ON cu.id = o.created_by_user_id
         WHERE (p.payment_method IS NULL OR p.payment_method NOT IN ('bank_transfer', 'free') OR p.payment_status = 'paid')
 
@@ -158,9 +170,11 @@ export async function POST(request: Request) {
         SELECT o.id as order_id, o.order_code, o.order_status, o.created_at, o.warehouse_id, p.payment_method,
           ${ordersCrmView.createdAt} as view_created_at, ${ordersCrmView.processingAt} as view_processing_at, ${ordersCrmView.lastUpdate} as view_last_update,
           CASE WHEN cu.role = 'admin' THEN NULL ELSE COALESCE(NULLIF(cu.name, ''), NULLIF(cu.email, '')) END as creator_name,
+          s.tracking_number as resi,
           'CRM' as source_table
         FROM orders_crm o
         LEFT JOIN payments_crm p ON o.id = p.order_id
+        LEFT JOIN shipments_crm s ON o.id = s.order_id
         LEFT JOIN users cu ON cu.id = o.created_by_user_id
         WHERE (p.payment_method IS NULL OR p.payment_method NOT IN ('bank_transfer', 'free') OR p.payment_status = 'paid')
       ) as combined_orders
@@ -254,7 +268,7 @@ export async function POST(request: Request) {
     const buffer = await workbook.xlsx.writeBuffer();
 
     const fallbackDateRange = getDateRangeFromRows(orders, (order) => order.created_at);
-    const filterSummary = await buildOrderExportFilterSummary({ ...body, sort: resolveOrderViewColumn(body.sort) }, fallbackDateRange);
+    const filterSummary = await buildOrderExportFilterSummary({ ...body, bulkCodes, sort: resolveOrderViewColumn(body.sort) }, fallbackDateRange);
     await logExportActivity({
       request,
       target: 'Template Update Status',

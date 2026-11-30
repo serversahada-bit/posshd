@@ -4,14 +4,37 @@ import prisma from '@/lib/db';
 import { buildDateTimeRangeCondition } from '@/lib/dateTimeRangeFilter';
 import { hasColumn } from '@/lib/orderTimestamps';
 import { buildOrderItemFilterCondition, parseItemMatchMode } from '@/lib/olahanItemFilter';
+import { MAX_BULK_SEARCH_ROWS, buildBulkSearchCondition, normalizeBulkSearchCodes } from '@/lib/bulkOrderSearch';
 
 const jsonSafe = <T>(value: T): T => JSON.parse(JSON.stringify(value, (_key, item) => typeof item === 'bigint' ? item.toString() : item)) as T;
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
+  return listOrders(new URL(request.url).searchParams, []);
+}
+
+// Dipakai Data Lengkap untuk "Cari Banyak Resi / ID Order": daftar kodenya bisa sampai ratusan,
+// terlalu panjang untuk URL, jadi dikirim lewat body. `query` berisi parameter yang sama dengan GET.
+export async function POST(request: Request) {
+  let body: { query?: unknown; codes?: unknown };
   try {
-    const { searchParams } = new URL(request.url);
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ status: 'error', message: 'Body tidak valid' }, { status: 400 });
+  }
+
+  const codes = normalizeBulkSearchCodes(body?.codes);
+  if (codes.length === 0) {
+    return NextResponse.json({ status: 'error', message: 'Daftar Resi / ID Order kosong' }, { status: 400 });
+  }
+
+  return listOrders(new URLSearchParams(typeof body.query === 'string' ? body.query : ''), codes);
+}
+
+async function listOrders(searchParams: URLSearchParams, bulkCodes: string[]) {
+  try {
+    const isBulkSearch = bulkCodes.length > 0;
     const startDate = searchParams.get('start_date') || '';
     const endDate = searchParams.get('end_date') || '';
     const startTime = searchParams.get('start_time') || '';
@@ -26,7 +49,8 @@ export async function GET(request: Request) {
     const itemMatchMode = parseItemMatchMode(searchParams.get('item_match'));
     const search = searchParams.get('search') || '';
     const sort = searchParams.get('sort') || 'created_at';
-    const limit = Math.min(Math.max(Number(searchParams.get('limit')) || 20, 1), 100);
+    // Mode Cari Banyak memuat semua hasil sekaligus (lihat MAX_BULK_SEARCH_ROWS).
+    const limit = Math.min(Math.max(Number(searchParams.get('limit')) || 20, 1), isBulkSearch ? MAX_BULK_SEARCH_ROWS : 100);
     const offset = Math.max(Number(searchParams.get('offset')) || 0, 0);
 
     const sortColumnMap: Record<string, string> = {
@@ -101,43 +125,50 @@ export async function GET(request: Request) {
     const params: (string | number)[] = [];
     let conditionQuery = '';
 
-    if (search) {
-      conditionQuery += ` AND (order_code LIKE ? OR customer_name LIKE ? OR whatsapp_number LIKE ?)`;
-      const wildcard = `%${search}%`;
-      params.push(wildcard, wildcard, wildcard);
-    }
+    if (isBulkSearch) {
+      // Cari Banyak mengabaikan semua filter lain, termasuk Tampilan "Processing At" (lihat lib/bulkOrderSearch).
+      const bulkSearch = buildBulkSearchCondition(bulkCodes, 'order_code', 'resi');
+      conditionQuery += bulkSearch.conditionQuery;
+      params.push(...bulkSearch.params);
+    } else {
+      if (search) {
+        conditionQuery += ` AND (order_code LIKE ? OR customer_name LIKE ? OR whatsapp_number LIKE ?)`;
+        const wildcard = `%${search}%`;
+        params.push(wildcard, wildcard, wildcard);
+      }
 
-    // Filter tanggal mengikuti kolom yang sedang jadi "Tampilan" (created_at/processing_at/last_update),
-    // bukan selalu created_at, supaya pencarian tanggal cocok dengan data yang sedang dilihat.
-    const dateRange = buildDateTimeRangeCondition(orderByColumn, { startDate, startTime, endDate, endTime });
-    conditionQuery += dateRange.conditionQuery;
-    params.push(...dateRange.params);
-    if (statusList.length > 0) {
-      conditionQuery += ` AND order_status IN (${statusList.map(() => '?').join(',')})`;
-      params.push(...statusList);
-    }
+      // Filter tanggal mengikuti kolom yang sedang jadi "Tampilan" (created_at/processing_at/last_update),
+      // bukan selalu created_at, supaya pencarian tanggal cocok dengan data yang sedang dilihat.
+      const dateRange = buildDateTimeRangeCondition(orderByColumn, { startDate, startTime, endDate, endTime });
+      conditionQuery += dateRange.conditionQuery;
+      params.push(...dateRange.params);
+      if (statusList.length > 0) {
+        conditionQuery += ` AND order_status IN (${statusList.map(() => '?').join(',')})`;
+        params.push(...statusList);
+      }
 
-    if (creatorNameList.length > 0) {
-      conditionQuery += ` AND creator_name IN (${creatorNameList.map(() => '?').join(',')})`;
-      params.push(...creatorNameList);
-    }
-    if (warehouseIdList.length > 0) {
-      conditionQuery += ` AND warehouse_id IN (${warehouseIdList.map(() => '?').join(',')})`;
-      params.push(...warehouseIdList);
-    }
-    if (paymentMethodList.length > 0) {
-      conditionQuery += ` AND payment_method IN (${paymentMethodList.map(() => '?').join(',')})`;
-      params.push(...paymentMethodList);
-    }
-    if (courierNameList.length > 0) {
-      conditionQuery += ` AND courier_name IN (${courierNameList.map(() => '?').join(',')})`;
-      params.push(...courierNameList);
-    }
-    const itemFilter = buildOrderItemFilterCondition({ productIds: productIdList, giftNames: giftNameList, matchMode: itemMatchMode },'combined_orders.order_id');
-    conditionQuery += itemFilter.conditionQuery;
-    params.push(...itemFilter.params);
-    if (sort === 'processing_at') {
-      conditionQuery += ` AND processing_at IS NOT NULL`;
+      if (creatorNameList.length > 0) {
+        conditionQuery += ` AND creator_name IN (${creatorNameList.map(() => '?').join(',')})`;
+        params.push(...creatorNameList);
+      }
+      if (warehouseIdList.length > 0) {
+        conditionQuery += ` AND warehouse_id IN (${warehouseIdList.map(() => '?').join(',')})`;
+        params.push(...warehouseIdList);
+      }
+      if (paymentMethodList.length > 0) {
+        conditionQuery += ` AND payment_method IN (${paymentMethodList.map(() => '?').join(',')})`;
+        params.push(...paymentMethodList);
+      }
+      if (courierNameList.length > 0) {
+        conditionQuery += ` AND courier_name IN (${courierNameList.map(() => '?').join(',')})`;
+        params.push(...courierNameList);
+      }
+      const itemFilter = buildOrderItemFilterCondition({ productIds: productIdList, giftNames: giftNameList, matchMode: itemMatchMode },'combined_orders.order_id');
+      conditionQuery += itemFilter.conditionQuery;
+      params.push(...itemFilter.params);
+      if (sort === 'processing_at') {
+        conditionQuery += ` AND processing_at IS NOT NULL`;
+      }
     }
 
     const combinedOrdersSql = `

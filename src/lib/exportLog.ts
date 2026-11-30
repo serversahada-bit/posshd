@@ -77,6 +77,7 @@ export type OrderExportFilters = {
   giftName?: FilterValue;
   itemMatch?: string;
   selectedIds?: string;
+  bulkCodes?: string[];
 };
 
 const EXPORT_LOG_TIME_ZONE = 'Asia/Jakarta';
@@ -124,6 +125,11 @@ export async function buildOrderExportFilterSummary(
   if (selectedIds) {
     const count = selectedIds.split(',').map((token) => token.trim()).filter(Boolean).length;
     return `Pilihan manual: ${count} pesanan`;
+  }
+
+  // Mode "Cari Banyak" di Data Lengkap mengabaikan filter lain, jadi cukup dicatat jumlah kodenya.
+  if (filters.bulkCodes && filters.bulkCodes.length > 0) {
+    return `Cari banyak Resi / ID Order: ${filters.bulkCodes.length} kode`;
   }
 
   const parts: string[] = [];
