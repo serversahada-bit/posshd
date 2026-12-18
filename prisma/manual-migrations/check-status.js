@@ -57,6 +57,21 @@ const migrations = [
     file: '2026-08-31_add_inventory_supplier_name.sql',
     checks: [{ type: 'column', table: 'inventory_adjustments', column: 'supplier_name' }],
   },
+  {
+    file: '20261216_add_gift_product_link.sql',
+    checks: [
+      { type: 'column', table: 'gifts', column: 'product_id' },
+      { type: 'constraint', table: 'gifts', name: 'fk_gifts_product' },
+    ],
+  },
+  {
+    file: '20261217_add_marketplace_orders.sql',
+    checks: [
+      { type: 'column', table: 'warehouses', column: 'marketplace_names' },
+      { type: 'table', table: 'marketplace_orders' },
+      { type: 'table', table: 'marketplace_order_items' },
+    ],
+  },
 ];
 
 async function main() {

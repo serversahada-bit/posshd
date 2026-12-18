@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import prisma from '@/lib/db';
+import { assertMarketplaceNamesAvailable, loadMarketplaceWarehouses, parseMarketplaceNames } from '@/lib/marketplaceWarehouse';
 import { deleteStoredUpload, saveUploadBuffer } from '@/lib/uploadStorage';
 import { loadWarehouseMeta, parseOrderChannels, parseShippingOrigin } from '@/lib/warehouseChannel';
 
@@ -38,15 +39,18 @@ async function uploadImage(file: File | null, existingUrl: string | null = null)
 
 export async function GET() {
   try {
-    const [rows, meta] = await Promise.all([
+    const [rows, meta, marketplaceRows] = await Promise.all([
       prisma.warehouses.findMany({ orderBy: { warehouse_name: 'asc' } }),
       loadWarehouseMeta(prisma),
+      loadMarketplaceWarehouses(prisma),
     ]);
+    const marketplaceNamesById = new Map(marketplaceRows.map((row) => [row.id, row.names.join(', ')]));
     const metaById = new Map(meta.map((row) => [row.id, row]));
     const warehouses = rows.map((row) => ({
       ...row,
       order_channels: metaById.get(row.id)?.order_channels ?? [],
       shipping_origin: metaById.get(row.id)?.shipping_origin ?? null,
+      marketplace_names: marketplaceNamesById.get(row.id) ?? '',
     }));
 
     return NextResponse.json({ success: true, data: warehouses });
@@ -77,6 +81,7 @@ export async function POST(request: NextRequest) {
     // Jenis pesanan tempat gudang ini aktif (boleh kosong = gudang tidak muncul di form mana pun).
     const orderChannels = parseOrderChannels(formData.getAll('order_channels').join(',')).join(',');
     const shippingOrigin = parseShippingOrigin(formData.get('shipping_origin'));
+    const marketplaceNames = parseMarketplaceNames(formData.get('marketplace_names'));
 
     const parts = fullRegion.split(',').map((part) => part.trim());
     const district = parts[0] || '';
@@ -91,6 +96,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, message: 'Asal Ongkir wajib dipilih.' }, { status: 400 });
       }
 
+      await assertMarketplaceNamesAvailable(prisma, marketplaceNames, null);
       const imageUrl = file ? await uploadImage(file) : null;
 
       const created = await prisma.warehouses.create({
@@ -106,7 +112,7 @@ export async function POST(request: NextRequest) {
           image_url: imageUrl,
         },
       });
-      await prisma.$executeRawUnsafe('UPDATE warehouses SET order_channels = ?, shipping_origin = ? WHERE id = ?', orderChannels, shippingOrigin, created.id);
+      await prisma.$executeRawUnsafe('UPDATE warehouses SET order_channels = ?, shipping_origin = ?, marketplace_names = ? WHERE id = ?', orderChannels, shippingOrigin, marketplaceNames.join(', ') || null, created.id);
 
       return NextResponse.json({ success: true, message: 'Gudang baru berhasil ditambahkan.' });
     }
@@ -119,6 +125,9 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, message: 'Asal Ongkir wajib dipilih.' }, { status: 400 });
       }
 
+      // Halaman lama yang belum mengirim kolom ini tidak boleh menghapus nama yang sudah tersimpan.
+      const hasMarketplaceNames = formData.has('marketplace_names');
+      if (hasMarketplaceNames) await assertMarketplaceNamesAvailable(prisma, marketplaceNames, id);
       const imageUrl = file ? await uploadImage(file, existing_image_url) : existing_image_url;
 
       await prisma.warehouses.update({
@@ -136,6 +145,9 @@ export async function POST(request: NextRequest) {
         },
       });
       await prisma.$executeRawUnsafe('UPDATE warehouses SET order_channels = ?, shipping_origin = ? WHERE id = ?', orderChannels, shippingOrigin, id);
+      if (hasMarketplaceNames) {
+        await prisma.$executeRawUnsafe('UPDATE warehouses SET marketplace_names = ? WHERE id = ?', marketplaceNames.join(', ') || null, id);
+      }
 
       return NextResponse.json({ success: true, message: 'Informasi gudang berhasil diperbarui.' });
     }

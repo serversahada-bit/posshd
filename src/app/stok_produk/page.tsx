@@ -18,6 +18,8 @@ type ProductStockItem = {
   image_url: string | null;
   total_stock: number;
   total_bad_stock: number;
+  total_gift_stock: number | null;
+  warehouse_gift_stocks: Record<string, number>;
   warehouse_stocks: Record<string, number>;
   warehouse_bad_stocks: Record<string, number>;
 };
@@ -124,6 +126,8 @@ export default function StokProdukPage() {
     setIsModalOpen(true);
   };
 
+  const giftStock = (warehouseId: number) => selectedProduct?.warehouse_gift_stocks[String(warehouseId)] ?? 0;
+
   const closeModal = () => {
     setIsModalOpen(false);
     setSelectedProduct(null);
@@ -195,6 +199,8 @@ export default function StokProdukPage() {
                 <th className="p-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">Info Produk</th>
                 <th className="p-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">SKU</th>
                 <th className="p-4 text-xs font-semibold text-slate-500 uppercase tracking-wider w-32 text-center">Good Stock</th>
+                <th className="p-4 text-xs font-semibold text-slate-500 uppercase tracking-wider w-32 text-center" title="Good Stock hadiah yang terhubung ke produk ini">Hadiah</th>
+                <th className="p-4 text-xs font-semibold text-slate-500 uppercase tracking-wider w-32 text-center" title="Good Stock produk + hadiah">Total</th>
                 <th className="p-4 text-xs font-semibold text-slate-500 uppercase tracking-wider w-32 text-center">Bad Stock</th>
                 <th className="p-4 text-xs font-semibold text-slate-500 uppercase tracking-wider w-24 text-right">Aksi</th>
               </tr>
@@ -202,13 +208,13 @@ export default function StokProdukPage() {
             <tbody className="divide-y divide-slate-200">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="text-center py-12 text-slate-400 text-sm">
+                  <td colSpan={8} className="text-center py-12 text-slate-400 text-sm">
                     Memuat data...
                   </td>
                 </tr>
               ) : products.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="text-center text-slate-400 py-12">
+                  <td colSpan={8} className="text-center text-slate-400 py-12">
                     Belum ada produk aktif.
                   </td>
                 </tr>
@@ -243,6 +249,18 @@ export default function StokProdukPage() {
                         }`}
                       >
                         {Number(row.total_stock).toLocaleString('id-ID')}
+                      </span>
+                    </td>
+                    <td className="p-4 text-center">
+                      {row.total_gift_stock === null ? (
+                        <span className="text-lg font-bold text-slate-300" title="Belum ada hadiah yang terhubung ke produk ini">-</span>
+                      ) : (
+                        <span className="text-lg font-bold text-purple-600">{row.total_gift_stock.toLocaleString('id-ID')}</span>
+                      )}
+                    </td>
+                    <td className="p-4 text-center">
+                      <span className="text-lg font-bold text-slate-800">
+                        {(row.total_stock + (row.total_gift_stock ?? 0)).toLocaleString('id-ID')}
                       </span>
                     </td>
                     <td className="p-4 text-center">
@@ -294,7 +312,15 @@ export default function StokProdukPage() {
                   </div>
                   {warehouses.map((warehouse) => (
                     <div key={warehouse.id} className="flex items-center justify-between gap-3">
-                      <label className="block text-sm font-semibold text-slate-700 w-1/2">{warehouse.warehouse_name}</label>
+                      <div className="w-1/2">
+                        <label className="block text-sm font-semibold text-slate-700">{warehouse.warehouse_name}</label>
+                        {selectedProduct.total_gift_stock !== null ? (
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Hadiah {giftStock(warehouse.id).toLocaleString('id-ID')}, total{' '}
+                            {(Number(stockInputs[String(warehouse.id)] || 0) + giftStock(warehouse.id)).toLocaleString('id-ID')}
+                          </p>
+                        ) : null}
+                      </div>
                       <div className="flex-1 flex gap-3">
                         <input
                           type="number"

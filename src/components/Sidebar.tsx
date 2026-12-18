@@ -31,7 +31,8 @@ import {
     Settings,
     Database,
     Wallet,
-    KeyRound
+    KeyRound,
+    Store
 } from 'lucide-react';
 
 type NavItemProps = {
@@ -131,6 +132,7 @@ export default function Sidebar({ isOpen = false, onClose = () => {} }: { isOpen
   const isDataLengkapActive = pathname === '/data_lengkap_customer';
   const isGudangActive = ['/setting_gudang', '/stok_produk', '/stok_hadiah'].includes(pathname) || pathname.startsWith('/inventori');
   const isPembayaranActive = ['/setting_payment', '/setting_no_payment'].includes(pathname);
+  const isMarketplaceActive = ['/data_marketplace', '/import_marketplace'].includes(pathname);
   const isValidasiActive = ['/validasi_pembayaran', '/reconsil_cod'].includes(pathname);
 
   const hasPengaturanAccess = hasAccess('produk') || hasAccess('promo') || hasAccess('advertiser') || hasAccess('sumber_iklan') || hasAccess('hadiah') || hasAccess('bundling') || hasAccess('biaya_ongkir') || hasAccess('penambahan_ekspedisi') || hasAccess('penambahan_ongkir') || hasAccess('gudang') || hasAccess('pembayaran') || hasAccess('scalev');
@@ -216,6 +218,26 @@ export default function Sidebar({ isOpen = false, onClose = () => {} }: { isOpen
                 )}
                 {hasAccess('olahan') && <NavItem href="/olahan" icon={PackageOpen} label="Data Pesanan" active={isDataPesananActive} count={problemCount} />}
                 {hasAccess('olahan') && <NavItem href="/data_lengkap_customer" icon={PackageOpen} label="Data Lengkap" active={isDataLengkapActive} count={problemCount} />}
+
+                {hasAccess('marketplace') && (
+                <div>
+                    <button
+                      className={`sidebar__toggle ${(isMarketplaceActive || openSubmenu === 'marketplace') ? 'sidebar__toggle--active' : ''}`}
+                      onClick={() => toggleSubmenu('marketplace')}
+                    >
+                        <span className="sidebar__label-wrap">
+                            <Store className="sidebar__icon" size={18} strokeWidth={1.9} />
+                            <span className="sidebar__link-text">Marketplace</span>
+                        </span>
+                        <ChevronDown className={`sidebar__chevron ${(isMarketplaceActive || openSubmenu === 'marketplace') ? 'sidebar__chevron--open' : ''}`} size={16} />
+                    </button>
+
+                    <div className={`sidebar__submenu ${(isMarketplaceActive || openSubmenu === 'marketplace') ? '' : 'sidebar__submenu--closed'}`}>
+                        <SubmenuItem href="/data_marketplace" label="Data Marketplace" active={pathname === '/data_marketplace'} />
+                        <SubmenuItem href="/import_marketplace" label="Import Marketplace" active={pathname === '/import_marketplace'} />
+                    </div>
+                </div>
+                )}
                 </div>
             </div>
 

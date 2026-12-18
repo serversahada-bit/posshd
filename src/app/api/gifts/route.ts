@@ -2,11 +2,27 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Prisma, gifts_status } from '@prisma/client';
 
 import prisma from '@/lib/db';
+import { getGiftProductLink, getGiftProductLinks } from '@/lib/giftProductLink';
 import { deleteStoredUpload, saveUploadBuffer } from '@/lib/uploadStorage';
 
 export const dynamic = 'force-dynamic';
 
 const getErrorMessage = (error: unknown) => (error instanceof Error ? error.message : 'Terjadi kesalahan');
+// undefined = field tidak dikirim (mis. klien API lama), jadi hubungan yang sudah ada jangan diubah.
+async function parseLinkedProductId(formData: FormData): Promise<number | null | undefined> {
+  if (!formData.has('product_id')) return undefined;
+
+  const raw = String(formData.get('product_id') || '').trim();
+  if (!raw) return null;
+
+  const productId = Number(raw);
+  const product = Number.isInteger(productId) && productId > 0
+    ? await prisma.products.findUnique({ where: { id: productId }, select: { id: true } })
+    : null;
+  if (!product) throw new Error('Produk Utama yang dipilih tidak ditemukan.');
+  return product.id;
+}
+
 const isGiftStatus = (value: string): value is gifts_status => value === 'active' || value === 'inactive';
 
 export async function GET(request: NextRequest) {
@@ -28,14 +44,19 @@ export async function GET(request: NextRequest) {
       ];
     }
 
-    const gifts = await prisma.gifts.findMany({
-      where: whereClause,
-      orderBy: { gift_name: 'asc' },
-    });
+    const [gifts, links] = await Promise.all([
+      prisma.gifts.findMany({
+        where: whereClause,
+        orderBy: { gift_name: 'asc' },
+      }),
+      getGiftProductLinks(prisma),
+    ]);
 
     const serializedGifts = gifts.map((gift) => ({
       ...gift,
       price: Number(gift.price),
+      product_id: links.get(gift.id)?.productId ?? null,
+      product_name: links.get(gift.id)?.productName ?? null,
     }));
 
     return NextResponse.json({ success: true, data: serializedGifts });
@@ -101,17 +122,23 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, message: 'SKU sudah terdaftar untuk hadiah lain.' }, { status: 400 });
       }
 
+      const linkedProductId = await parseLinkedProductId(formData);
       const imageUrl = file ? await uploadImage(file) : null;
 
-      await prisma.gifts.create({
-        data: {
-          gift_name,
-          sku,
-          price: 0,
-          weight_gram: Number.isFinite(weight_gram) ? weight_gram : 0,
-          status,
-          image_url: imageUrl,
-        },
+      await prisma.$transaction(async (tx) => {
+        const created = await tx.gifts.create({
+          data: {
+            gift_name,
+            sku,
+            price: 0,
+            weight_gram: Number.isFinite(weight_gram) ? weight_gram : 0,
+            status,
+            image_url: imageUrl,
+          },
+        });
+        if (linkedProductId) {
+          await tx.$executeRawUnsafe('UPDATE gifts SET product_id = ? WHERE id = ?', linkedProductId, created.id);
+        }
       });
 
       return NextResponse.json({ success: true, message: 'Hadiah baru berhasil ditambahkan.' });
@@ -135,18 +162,24 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, message: 'SKU sudah terdaftar untuk hadiah lain.' }, { status: 400 });
       }
 
+      const linkedProductId = await parseLinkedProductId(formData);
       const imageUrl = file ? await uploadImage(file, existing_image_url) : existing_image_url;
 
-      await prisma.gifts.update({
-        where: { id: giftId },
-        data: {
-          gift_name,
-          sku,
-          price: 0,
-          weight_gram: Number.isFinite(weight_gram) ? weight_gram : 0,
-          status,
-          image_url: imageUrl,
-        },
+      await prisma.$transaction(async (tx) => {
+        await tx.gifts.update({
+          where: { id: giftId },
+          data: {
+            gift_name,
+            sku,
+            price: 0,
+            weight_gram: Number.isFinite(weight_gram) ? weight_gram : 0,
+            status,
+            image_url: imageUrl,
+          },
+        });
+        if (linkedProductId !== undefined) {
+          await tx.$executeRawUnsafe('UPDATE gifts SET product_id = ? WHERE id = ?', linkedProductId, giftId);
+        }
       });
 
       return NextResponse.json({ success: true, message: 'Informasi hadiah berhasil diperbarui.' });
@@ -157,6 +190,20 @@ export async function POST(request: NextRequest) {
 
       if (!giftId) {
         return NextResponse.json({ success: false, message: 'ID hadiah wajib diisi.' }, { status: 400 });
+      }
+
+      // Stok hadiah ikut terhapus bersama hadiahnya. Untuk hadiah yang terhubung, sisa jatahnya
+      // berasal dari Produk Utama, jadi harus dikembalikan dulu supaya tidak hilang.
+      const link = await getGiftProductLink(prisma, giftId);
+      if (link) {
+        const remaining = await prisma.warehouse_gift_stock.aggregate({ where: { gift_id: giftId }, _sum: { stock: true } });
+        const remainingStock = remaining._sum.stock ?? 0;
+        if (remainingStock > 0) {
+          return NextResponse.json({
+            success: false,
+            message: `Hadiah ini masih punya stok ${remainingStock}. Kembalikan dulu ke produk "${link.productName}" lewat menu Alokasi Hadiah.`,
+          }, { status: 400 });
+        }
       }
 
       const gift = await prisma.gifts.findUnique({ where: { id: giftId } });

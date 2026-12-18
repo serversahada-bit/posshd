@@ -184,6 +184,7 @@ model gifts {
   id                   Int                    @id @default(autoincrement())
   gift_name            String                 @db.VarChar(150)
   sku                  String?                @unique(map: "sku") @db.VarChar(100)
+  product_id           Int?
   price                BigInt?                @default(0) @db.UnsignedBigInt
   weight_gram          Int?                   @default(0) @db.UnsignedInt
   status               gifts_status?          @default(active)
@@ -191,6 +192,9 @@ model gifts {
   created_at           DateTime               @default(now()) @db.Timestamp(0)
   updated_at           DateTime               @default(now()) @db.Timestamp(0)
   warehouse_gift_stock warehouse_gift_stock[]
+  products             products?              @relation(fields: [product_id], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "fk_gifts_product")
+
+  @@index([product_id], map: "fk_gifts_product")
 }
 
 model inventory_adjustments {
@@ -628,10 +632,12 @@ model products {
   image_url            String?                @db.VarChar(255)
   created_at           DateTime               @default(now()) @db.Timestamp(0)
   updated_at           DateTime               @default(now()) @db.Timestamp(0)
+  gifts                gifts[]
   order_items          order_items[]
   order_items_cso      order_items_cso[]
   product_bundle_items product_bundle_items[]
   warehouse_stock      warehouse_stock[]
+  marketplace_order_items marketplace_order_items[]
 }
 
 model promos {
@@ -806,6 +812,7 @@ model users {
   crm_data_distributions crm_data_distributions[]
   cod_reconciliations    cod_reconciliations[]
   inventory_adjustments  inventory_adjustments[]
+  marketplace_orders marketplace_orders[]
 }
 
 model warehouse_gift_stock {
@@ -848,6 +855,7 @@ model warehouses {
   code                 String?                @db.VarChar(50)
   order_channels       String                 @default("akuisisi,cso,crm,resend") @db.VarChar(100)
   shipping_origin      String?                @db.VarChar(20)
+  marketplace_names    String?                @db.VarChar(255)
   distance_km          Int?                   @default(0)
   image_url            String?                @db.VarChar(255)
   shipments            shipments[]
@@ -855,6 +863,82 @@ model warehouses {
   warehouse_gift_stock  warehouse_gift_stock[]
   warehouse_stock       warehouse_stock[]
   inventory_adjustments inventory_adjustments[]
+  marketplace_orders    marketplace_orders[]
+}
+
+// Data Marketplace (Shopee/TikTok/Lazada), terpisah dari orders/orders_cso/orders_crm.
+// Lihat prisma/manual-migrations/20261217_add_marketplace_orders.sql.
+model marketplace_orders {
+  id                      Int                             @id @default(autoincrement())
+  order_code              String                          @unique(map: "uq_marketplace_orders_code") @db.VarChar(50)
+  marketplace             String                          @db.VarChar(50)
+  store_name              String?                         @db.VarChar(150)
+  warehouse_id            Int?
+  marketplace_warehouse   String?                         @db.VarChar(150)
+  warehouse_code          String?                         @db.VarChar(20)
+  order_status            marketplace_orders_order_status @default(processing)
+  marketplace_status      String?                         @db.VarChar(100)
+  customer_name           String?                         @db.VarChar(150)
+  whatsapp_number         String?                         @db.VarChar(50)
+  address                 String?                         @db.Text
+  city                    String?                         @db.VarChar(150)
+  district                String?                         @db.VarChar(150)
+  province                String?                         @db.VarChar(150)
+  weight                  Int                             @default(0)
+  total_qty               Int                             @default(0)
+  total_product_price     BigInt                          @default(0)
+  revenue                 BigInt                          @default(0)
+  payment_method          String?                         @db.VarChar(30)
+  courier_name            String?                         @db.VarChar(150)
+  tracking_number         String?                         @db.VarChar(100)
+  package_content         String?                         @db.VarChar(255)
+  keterangan              String?                         @db.VarChar(255)
+  stock_state             marketplace_orders_stock_state  @default(none)
+  created_by_user_id      Int?
+  ordered_at              DateTime                        @db.DateTime(0)
+  processing_at           DateTime                        @db.DateTime(0)
+  last_update             DateTime                        @db.DateTime(0)
+  created_at              DateTime                        @db.DateTime(0)
+  warehouses              warehouses?                     @relation(fields: [warehouse_id], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "fk_marketplace_orders_warehouse")
+  users                   users?                          @relation(fields: [created_by_user_id], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "fk_marketplace_orders_user")
+  marketplace_order_items marketplace_order_items[]
+
+  @@index([order_status], map: "idx_marketplace_orders_status")
+  @@index([ordered_at], map: "idx_marketplace_orders_ordered_at")
+  @@index([processing_at], map: "idx_marketplace_orders_processing_at")
+  @@index([warehouse_id], map: "fk_marketplace_orders_warehouse")
+  @@index([created_by_user_id], map: "fk_marketplace_orders_user")
+}
+
+model marketplace_order_items {
+  id                 Int                @id @default(autoincrement())
+  order_id           Int
+  product_id         Int?
+  product_name       String             @db.VarChar(150)
+  qty                Int
+  price              BigInt             @default(0)
+  marketplace_orders marketplace_orders @relation(fields: [order_id], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_marketplace_order_items_order")
+  products           products?          @relation(fields: [product_id], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "fk_marketplace_order_items_product")
+
+  @@index([order_id], map: "fk_marketplace_order_items_order")
+  @@index([product_id], map: "fk_marketplace_order_items_product")
+}
+
+enum marketplace_orders_order_status {
+  pending
+  processing
+  ready_to_ship
+  shipped
+  completed
+  rts
+  problem
+  cancelled
+}
+
+enum marketplace_orders_stock_state {
+  none
+  deducted
+  returned
 }
 
 enum advertisers_status {
