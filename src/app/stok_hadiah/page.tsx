@@ -2,8 +2,9 @@
 
 import React, { useEffect, useState } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import Swal from 'sweetalert2';
-import { Edit2, Image as ImageIcon, X } from 'lucide-react';
+import { AlertTriangle, Edit2, Image as ImageIcon, X } from 'lucide-react';
 
 type WarehouseItem = {
   id: number;
@@ -16,6 +17,9 @@ type GiftStockItem = {
   sku: string | null;
   price: number;
   image_url: string | null;
+  product_id: number | null;
+  product_name: string | null;
+  product_stocks: Record<string, number>;
   total_stock: number;
   total_bad_stock: number;
   warehouse_stocks: Record<string, number>;
@@ -32,6 +36,12 @@ type StockGiftsResponse = {
 };
 
 const getErrorMessage = (error: unknown) => (error instanceof Error ? error.message : 'Terjadi kesalahan');
+
+// Sama dengan batas warna kuning di kolom Good Stock.
+const LOW_STOCK_LIMIT = 10;
+
+const getAllocationHref = (giftId: number, warehouseId?: number) =>
+  `/inventori/flow/alokasi?gift=${giftId}${warehouseId ? `&gudang=${warehouseId}` : ''}`;
 
 const normalizeImageSrc = (value: string) => {
   if (!value) {
@@ -149,7 +159,8 @@ export default function StokHadiahPage() {
         body: JSON.stringify({
           action: 'update_stock',
           id: selectedGift.id,
-          warehouse_stocks: stockInputs,
+          // Stok baik hadiah yang terhubung hanya berubah lewat alokasi, jadi tidak dikirim.
+          ...(selectedGift.product_id ? {} : { warehouse_stocks: stockInputs }),
           warehouse_bad_stocks: badStockInputs,
         }),
       });
@@ -170,6 +181,16 @@ export default function StokHadiahPage() {
     }
   };
 
+  const lowStocks = gifts.flatMap((gift) =>
+    gift.product_id
+      ? warehouses
+          .filter((warehouse) =>
+            (gift.warehouse_stocks[String(warehouse.id)] ?? 0) <= LOW_STOCK_LIMIT && (gift.product_stocks[String(warehouse.id)] ?? 0) > 0
+          )
+          .map((warehouse) => ({ gift, warehouse, stock: gift.warehouse_stocks[String(warehouse.id)] ?? 0 }))
+      : []
+  );
+
   return (
     <div className="h-full flex flex-col p-4 md:p-6 lg:p-8">
       <div className="flex flex-col md:flex-row justify-between md:items-center mb-6 gap-4">
@@ -178,6 +199,23 @@ export default function StokHadiahPage() {
           <p className="text-sm text-slate-400 mt-1">Pantau dan kelola ketersediaan stok hadiah per gudang di sini.</p>
         </div>
       </div>
+
+      {lowStocks.length > 0 ? (
+        <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4">
+          <p className="flex items-center gap-2 text-sm font-bold text-amber-800">
+            <AlertTriangle className="w-4 h-4" />
+            Jatah hadiah menipis, stok produknya masih ada
+          </p>
+          <ul className="mt-2 space-y-1 text-sm text-amber-800">
+            {lowStocks.map(({ gift, warehouse, stock }) => (
+              <li key={`${gift.id}-${warehouse.id}`}>
+                {gift.gift_name} di {warehouse.warehouse_name}: sisa {stock}.{' '}
+                <Link href={getAllocationHref(gift.id, warehouse.id)} className="font-semibold underline">Tambah jatah</Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <div className="flex-1 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
         <div className="overflow-x-auto">
@@ -220,6 +258,7 @@ export default function StokHadiahPage() {
                         </div>
                         <div>
                           <p className="font-bold text-slate-700">{row.gift_name}</p>
+                          {row.product_name ? <p className="text-xs text-purple-600 mt-0.5">Jatah dari {row.product_name}</p> : null}
                         </div>
                       </div>
                     </td>
@@ -277,6 +316,12 @@ export default function StokHadiahPage() {
                   <p className="font-bold text-slate-800 text-lg">
                     {selectedGift.gift_name} ({selectedGift.sku})
                   </p>
+                  {selectedGift.product_id ? (
+                    <p className="text-sm text-slate-500 mt-2">
+                      Good Stock diambil dari produk {selectedGift.product_name}. Ubah lewat{' '}
+                      <Link href={getAllocationHref(selectedGift.id)} className="font-semibold text-purple-600 hover:underline">Alokasi Hadiah</Link>.
+                    </p>
+                  ) : null}
                 </div>
 
                 <div className="space-y-4 mb-6">
@@ -292,6 +337,7 @@ export default function StokHadiahPage() {
                           type="number"
                           required
                           min="0"
+                          disabled={Boolean(selectedGift.product_id)}
                           value={stockInputs[String(warehouse.id)] ?? '0'}
                           onChange={(event) =>
                             setStockInputs((prev) => ({
@@ -299,7 +345,7 @@ export default function StokHadiahPage() {
                               [String(warehouse.id)]: event.target.value,
                             }))
                           }
-                          className="w-full text-lg font-bold text-center h-12 border border-slate-300 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-1 focus:ring-emerald-400 focus:border-emerald-400"
+                          className="w-full text-lg font-bold text-center h-12 border border-slate-300 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-1 focus:ring-emerald-400 focus:border-emerald-400 disabled:bg-slate-100 disabled:text-slate-500"
                         />
                         <input
                           type="number"

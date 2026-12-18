@@ -40,6 +40,7 @@ const menuGroups: Array<{ title: string; menus: Array<{ key: string; label: stri
       { key: 'buat_pesanan', label: 'Buat Pesanan' },
       { key: 'validasi_fat', label: 'Validasi FAT' },
       { key: 'olahan', label: 'Data Pesanan' },
+      { key: 'marketplace', label: 'Marketplace' },
       { key: 'pembelian_terbaru', label: 'Pembelian Terbaru' },
     ],
   },

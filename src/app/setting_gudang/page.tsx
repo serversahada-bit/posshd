@@ -21,6 +21,7 @@ type WarehouseItem = {
   image_url: string | null;
   order_channels: OrderChannel[];
   shipping_origin: string | null;
+  marketplace_names: string;
 };
 
 type WarehousesResponse = {
@@ -71,6 +72,7 @@ export default function SettingGudangPage() {
     subdistrict: '',
     existing_image_url: '',
     shipping_origin: '',
+    marketplace_names: '',
   });
   const [orderChannels, setOrderChannels] = useState<OrderChannel[]>(DEFAULT_ORDER_CHANNELS);
 
@@ -152,6 +154,7 @@ export default function SettingGudangPage() {
       subdistrict: '',
       existing_image_url: '',
       shipping_origin: '',
+      marketplace_names: '',
     });
     setOrderChannels(DEFAULT_ORDER_CHANNELS);
 
@@ -177,6 +180,7 @@ export default function SettingGudangPage() {
         subdistrict: region,
         existing_image_url: warehouse.image_url || '',
         shipping_origin: warehouse.shipping_origin || '',
+        marketplace_names: warehouse.marketplace_names || '',
       });
       setOrderChannels(warehouse.order_channels || []);
       setSelectedRegion(region ? { value: region, label: region } : null);
@@ -389,6 +393,11 @@ export default function SettingGudangPage() {
                           </span>
                         )}
                       </div>
+                      {row.marketplace_names ? (
+                        <p className="text-[11px] text-slate-500 mt-1.5">
+                          Marketplace: <span className="font-semibold text-slate-700">{row.marketplace_names}</span>
+                        </p>
+                      ) : null}
                     </td>
                     <td className="p-4">
                       <p className="font-medium text-slate-700">{row.pic_name || '-'}</p>
@@ -546,6 +555,20 @@ export default function SettingGudangPage() {
                     </div>
                     <p className="text-xs text-slate-400 mt-1.5">
                       Gudang hanya muncul di form Buat Pesanan yang dicentang. Tanpa centang, gudang tidak muncul di form mana pun.
+                    </p>
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-xs font-semibold text-slate-500 mb-1.5">Nama Gudang Marketplace</label>
+                    <input
+                      type="text"
+                      name="marketplace_names"
+                      value={formData.marketplace_names}
+                      onChange={handleInputChange}
+                      placeholder="Contoh: JAKARTA 3"
+                      className="w-full text-sm border border-slate-300 rounded-lg px-4 py-2.5 focus:outline-none focus:ring-1 focus:ring-purple-400 focus:border-purple-400"
+                    />
+                    <p className="text-xs text-slate-400 mt-1.5">
+                      Pesanan marketplace dari gudang dengan nama ini memotong stok gudang ini. &quot;JAKARTA 3&quot; cocok dengan &quot;GM JAKARTA 3&quot;. Lebih dari satu nama dipisah koma.
                     </p>
                   </div>
                   <div className="col-span-2">

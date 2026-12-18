@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { Prisma } from '@prisma/client';
 import prisma from '@/lib/db';
 import { syncOrderTimestampColumns } from '@/lib/orderTimestamps';
 import { logOrderStatusChange } from '@/lib/orderStatusLog';
@@ -108,6 +109,19 @@ async function adjustBundleOrProductStock(tx: any, warehouseId: number, item: Or
   );
 }
 
+// Pesanan CSO menyimpan hadiah dengan product_id NULL (kolomnya foreign key ke products),
+// jadi ID hadiahnya dicari lewat nama — sama seperti di halaman edit pesanan.
+async function resolveGiftId(tx: Prisma.TransactionClient, item: OrderItemRow): Promise<number> {
+  const storedId = Number(item.product_id) || 0;
+  if (storedId) return storedId;
+
+  const giftName = String(item.product_name || '').trim();
+  if (!giftName) return 0;
+
+  const gift = await tx.gifts.findFirst({ where: { gift_name: { equals: giftName } }, select: { id: true } });
+  return gift?.id ?? 0;
+}
+
 async function adjustOrderStock(tx: any, source: Source, orderId: number, warehouseId: number | null, direction: 1 | -1) {
   if (!warehouseId) {
     return;
@@ -124,7 +138,7 @@ async function adjustOrderStock(tx: any, source: Source, orderId: number, wareho
 
   for (const item of orderItems) {
     const qty = Number(item.qty) || 0;
-    const productId = Number(item.product_id) || 0;
+    const productId = item.is_gift ? await resolveGiftId(tx, item) : Number(item.product_id) || 0;
     if (!qty || !productId) {
       continue;
     }

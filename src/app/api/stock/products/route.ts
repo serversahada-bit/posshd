@@ -8,7 +8,7 @@ const getErrorMessage = (error: unknown) => (error instanceof Error ? error.mess
 
 export async function GET() {
   try {
-    const [warehouses, products, stockRows] = await Promise.all([
+    const [warehouses, products, stockRows, giftStockRows] = await Promise.all([
       prisma.warehouses.findMany({
         select: {
           id: true,
@@ -32,6 +32,12 @@ export async function GET() {
       prisma.$queryRawUnsafe<Array<{ product_id: number; warehouse_id: number; stock: number; bad_stock: number }>>(
         'SELECT product_id, warehouse_id, stock, bad_stock FROM warehouse_stock',
       ),
+      // Stok baik semua hadiah yang terhubung ke produk (termasuk hadiah nonaktif, karena barangnya tetap ada).
+      prisma.$queryRawUnsafe<Array<{ product_id: number; warehouse_id: number; stock: number }>>(
+        `SELECT g.product_id, s.warehouse_id, s.stock
+         FROM warehouse_gift_stock s INNER JOIN gifts g ON g.id = s.gift_id
+         WHERE g.product_id IS NOT NULL`,
+      ),
     ]);
 
     const stockMap: Record<number, Record<number, number>> = {};
@@ -41,6 +47,12 @@ export async function GET() {
       if (!badStockMap[row.product_id]) badStockMap[row.product_id] = {};
       stockMap[row.product_id][row.warehouse_id] = row.stock;
       badStockMap[row.product_id][row.warehouse_id] = row.bad_stock;
+    });
+
+    const giftStockMap: Record<number, Record<string, number>> = {};
+    giftStockRows.forEach((row) => {
+      const byWarehouse = (giftStockMap[row.product_id] ??= {});
+      byWarehouse[row.warehouse_id] = (byWarehouse[row.warehouse_id] ?? 0) + row.stock;
     });
 
     const data = products.map((product) => {
@@ -57,6 +69,11 @@ export async function GET() {
         image_url: product.image_url,
         total_stock,
         total_bad_stock,
+        // null = belum ada hadiah yang terhubung ke produk ini.
+        total_gift_stock: giftStockMap[product.id]
+          ? Object.values(giftStockMap[product.id]).reduce((sum, value) => sum + value, 0)
+          : null,
+        warehouse_gift_stocks: giftStockMap[product.id] ?? {},
         warehouse_stocks: Object.fromEntries(
           Object.entries(warehouse_stocks).map(([warehouseId, stock]) => [String(warehouseId), stock])
         ),

@@ -12,6 +12,7 @@ type InventoryItem = {
   id: number;
   name: string;
   sku: string | null;
+  linked_product_name: string | null;
 };
 
 const getErrorMessage = (error: unknown) => (error instanceof Error ? error.message : 'Terjadi kesalahan');
@@ -200,9 +201,17 @@ export default function InventoryAdjustForm({ direction }: { direction: Directio
             >
               <option value="" disabled>{kategori ? 'Pilih Produk / Varian' : 'Pilih Kategori dahulu'}</option>
               {filteredItems.map((item) => (
-                <option key={`${item.item_type}-${item.id}`} value={item.id}>{item.name}{item.sku ? ` (${item.sku})` : ''}</option>
+                <option key={`${item.item_type}-${item.id}`} value={item.id} disabled={isAddLike && Boolean(item.linked_product_name)}>
+                  {item.name}{item.sku ? ` (${item.sku})` : ''}{isAddLike && item.linked_product_name ? ' - lewat Alokasi Hadiah' : ''}
+                </option>
               ))}
             </select>
+            {isAddLike && kategori === 'gift' && filteredItems.some((item) => item.linked_product_name) ? (
+              <p className="text-xs text-slate-500 mt-1">
+                Hadiah yang terhubung ke Produk Utama ditambah lewat{' '}
+                <Link href="/inventori/flow/alokasi" className="text-purple-600 hover:underline">Alokasi Hadiah</Link>.
+              </p>
+            ) : null}
           </div>
 
           {isAddLike ? (

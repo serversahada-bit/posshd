@@ -15,7 +15,11 @@ type GiftItem = {
   weight_gram: number | null;
   status: GiftStatus | null;
   image_url: string | null;
+  product_id: number | null;
+  product_name: string | null;
 };
+
+type ProductOption = { id: number; product_name: string; sku: string | null };
 
 type GiftsApiResponse = {
   success: boolean;
@@ -40,6 +44,7 @@ const isTemporaryImageSrc = (value: string) => value.startsWith('blob:') || valu
 
 export default function GiftsPage() {
   const [gifts, setGifts] = useState<GiftItem[]>([]);
+  const [products, setProducts] = useState<ProductOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -52,6 +57,7 @@ export default function GiftsPage() {
   const [formData, setFormData] = useState({
     gift_name: '',
     sku: '',
+    product_id: '',
     weight_gram: '0',
     status: 'active' as GiftStatus,
     existing_image_url: '',
@@ -103,7 +109,18 @@ export default function GiftsPage() {
       }
     };
 
+    const loadProducts = async () => {
+      try {
+        const res = await fetch('/api/products?status=all');
+        const json: { success: boolean; data?: ProductOption[] } = await res.json();
+        if (isMounted && json.success) setProducts(json.data || []);
+      } catch (error: unknown) {
+        console.error('Gagal mengambil daftar produk', error);
+      }
+    };
+
     void loadGifts();
+    void loadProducts();
 
     return () => {
       isMounted = false;
@@ -134,6 +151,7 @@ export default function GiftsPage() {
       setFormData({
         gift_name: gift.gift_name || '',
         sku: gift.sku || '',
+        product_id: gift.product_id ? String(gift.product_id) : '',
         weight_gram: gift.weight_gram?.toString() || '0',
         status: (gift.status || 'active') as GiftStatus,
         existing_image_url: gift.image_url || '',
@@ -144,6 +162,7 @@ export default function GiftsPage() {
       setFormData({
         gift_name: '',
         sku: '',
+        product_id: '',
         weight_gram: '0',
         status: 'active',
         existing_image_url: '',
@@ -315,6 +334,7 @@ export default function GiftsPage() {
                     <td className="p-4">
                       <p className="font-bold text-slate-700 text-sm">{row.gift_name}</p>
                       <p className="text-xs text-slate-400 font-mono mt-1">{row.sku}</p>
+                      {row.product_name ? <p className="text-xs text-purple-600 mt-1">Stok dari {row.product_name}</p> : null}
                     </td>
                     <td className="p-4">
                       <p className="text-sm text-slate-600 font-medium">{Number(row.weight_gram || 0).toLocaleString('id-ID')} g</p>
@@ -450,6 +470,23 @@ export default function GiftsPage() {
                       <option value="active">Aktif</option>
                       <option value="inactive">Nonaktif</option>
                     </select>
+                  </div>
+
+                  <div className="md:col-span-2">
+                    <label htmlFor="gift-product" className="block text-sm font-semibold text-slate-700 mb-1.5">Produk Utama</label>
+                    <select
+                      id="gift-product"
+                      name="product_id"
+                      value={formData.product_id}
+                      onChange={handleInputChange}
+                      className="w-full text-sm border border-slate-300 rounded-lg px-4 py-2.5 focus:outline-none focus:ring-1 focus:ring-purple-400 focus:border-purple-400"
+                    >
+                      <option value="">Tidak ada (stok hadiah sendiri)</option>
+                      {products.map((product) => (
+                        <option key={product.id} value={product.id}>{product.product_name}{product.sku ? ` (${product.sku})` : ''}</option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-slate-400 mt-2">Pilih jika hadiah ini adalah produk yang juga dijual. Stoknya lalu diisi lewat Inventori, menu Alokasi Hadiah.</p>
                   </div>
 
                   <div className="md:col-span-2">

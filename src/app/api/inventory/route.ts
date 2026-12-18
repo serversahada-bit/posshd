@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import prisma from '@/lib/db';
+import { getGiftProductLinks } from '@/lib/giftProductLink';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,7 +9,7 @@ const getErrorMessage = (error: unknown) => (error instanceof Error ? error.mess
 
 export async function GET() {
   try {
-    const [warehouses, products, gifts, productStockRows, giftStockRows] = await Promise.all([
+    const [warehouses, products, gifts, productStockRows, giftStockRows, giftLinks] = await Promise.all([
       prisma.warehouses.findMany({
         select: { id: true, warehouse_name: true },
         orderBy: { warehouse_name: 'asc' },
@@ -25,6 +26,7 @@ export async function GET() {
       }),
       prisma.warehouse_stock.findMany({ select: { product_id: true, warehouse_id: true, stock: true } }),
       prisma.warehouse_gift_stock.findMany({ select: { gift_id: true, warehouse_id: true, stock: true } }),
+      getGiftProductLinks(prisma),
     ]);
 
     const buildStockMap = <T extends Record<string, number>>(rows: T[], idKey: keyof T) => {
@@ -50,6 +52,7 @@ export async function GET() {
           sku: product.sku,
           price: Number(product.price || 0),
           image_url: product.image_url,
+          linked_product_name: null,
           total_stock: Object.values(warehouse_stocks).reduce((sum, v) => sum + v, 0),
           warehouse_stocks,
         };
@@ -63,6 +66,7 @@ export async function GET() {
           sku: gift.sku,
           price: Number(gift.price || 0),
           image_url: gift.image_url,
+          linked_product_name: giftLinks.get(gift.id)?.productName ?? null,
           total_stock: Object.values(warehouse_stocks).reduce((sum, v) => sum + v, 0),
           warehouse_stocks,
         };

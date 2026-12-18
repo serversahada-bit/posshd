@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import prisma from '@/lib/db';
+import { getGiftProductLink, getGiftProductLinks } from '@/lib/giftProductLink';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,7 +9,7 @@ const getErrorMessage = (error: unknown) => (error instanceof Error ? error.mess
 
 export async function GET() {
   try {
-    const [warehouses, gifts, stockRows] = await Promise.all([
+    const [warehouses, gifts, stockRows, links, productStockRows] = await Promise.all([
       prisma.warehouses.findMany({
         select: {
           id: true,
@@ -32,6 +33,8 @@ export async function GET() {
       prisma.$queryRawUnsafe<Array<{ gift_id: number; warehouse_id: number; stock: number; bad_stock: number }>>(
         'SELECT gift_id, warehouse_id, stock, bad_stock FROM warehouse_gift_stock',
       ),
+      getGiftProductLinks(prisma),
+      prisma.warehouse_stock.findMany({ select: { product_id: true, warehouse_id: true, stock: true } }),
     ]);
 
     const stockMap: Record<number, Record<number, number>> = {};
@@ -46,6 +49,7 @@ export async function GET() {
     const data = gifts.map((gift) => {
       const warehouse_stocks = stockMap[gift.id] || {};
       const warehouse_bad_stocks = badStockMap[gift.id] || {};
+      const link = links.get(gift.id);
       const total_stock = Object.values(warehouse_stocks).reduce((sum, value) => sum + value, 0);
       const total_bad_stock = Object.values(warehouse_bad_stocks).reduce((sum, value) => sum + value, 0);
 
@@ -55,6 +59,13 @@ export async function GET() {
         sku: gift.sku,
         price: Number(gift.price || 0),
         image_url: gift.image_url,
+        product_id: link?.productId ?? null,
+        product_name: link?.productName ?? null,
+        product_stocks: link
+          ? Object.fromEntries(
+              productStockRows.filter((row) => row.product_id === link.productId).map((row) => [String(row.warehouse_id), row.stock])
+            )
+          : {},
         total_stock,
         total_bad_stock,
         warehouse_stocks: Object.fromEntries(
@@ -96,6 +107,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, message: 'ID hadiah wajib diisi.' }, { status: 400 });
     }
 
+    // Stok baik hadiah yang terhubung hanya boleh bertambah lewat alokasi, supaya stok produk
+    // selalu ikut berkurang. Stok rusak tetap boleh diubah di sini.
+    const link = await getGiftProductLink(prisma, giftId);
+    if (link && Object.keys(stocks).length > 0) {
+      return NextResponse.json({
+        success: false,
+        message: `Stok hadiah ini diambil dari produk "${link.productName}". Ubah lewat menu Alokasi Hadiah.`,
+      }, { status: 400 });
+    }
+
     const warehouseIds = new Set<number>([
       ...Object.keys(stocks).map(Number),
       ...Object.keys(badStocks).map(Number),
@@ -107,6 +128,16 @@ export async function POST(request: NextRequest) {
         .map((warehouseId) => {
           const stock = Math.max(0, Number(stocks[warehouseId]) || 0);
           const badStock = Math.max(0, Number(badStocks[warehouseId]) || 0);
+          if (link) {
+            return prisma.$executeRawUnsafe(
+              `INSERT INTO warehouse_gift_stock (gift_id, warehouse_id, bad_stock)
+               VALUES (?, ?, ?)
+               ON DUPLICATE KEY UPDATE bad_stock = VALUES(bad_stock)`,
+              giftId,
+              warehouseId,
+              badStock,
+            );
+          }
           return prisma.$executeRawUnsafe(
             `INSERT INTO warehouse_gift_stock (gift_id, warehouse_id, stock, bad_stock)
              VALUES (?, ?, ?, ?)

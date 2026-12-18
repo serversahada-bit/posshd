@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Plus, Minus, ArrowLeftRight, RotateCcw, FileText } from 'lucide-react';
+import { Plus, Minus, ArrowLeftRight, RotateCcw, FileText, Gift } from 'lucide-react';
 import InventoriTabs from '@/components/InventoriTabs';
 
 type HistoryRow = {
@@ -65,6 +65,10 @@ export default function InventoriFlowPage() {
           <ArrowLeftRight className="w-4 h-4" />
           Pindahkan Inventori
         </Link>
+        <Link href="/inventori/flow/alokasi" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white! text-sm font-bold transition-colors">
+          <Gift className="w-4 h-4" />
+          Alokasi Hadiah
+        </Link>
         <Link href="/inventori/flow/retur" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold transition-colors">
           <RotateCcw className="w-4 h-4" />
           Input Retur
@@ -102,6 +106,9 @@ export default function InventoriFlowPage() {
                     <td className="p-3 text-slate-500 text-xs whitespace-nowrap">{formatDate(row.created_at)}</td>
                     <td className="p-3 text-slate-700 font-medium">
                       {row.item_name}
+                      {row.item_type === 'gift' ? (
+                        <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold border bg-purple-50 text-purple-700 border-purple-200">Hadiah</span>
+                      ) : null}
                       <span className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold border ${row.stock_type === 'bad' ? 'bg-red-50 text-red-600 border-red-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>
                         {row.stock_type === 'bad' ? 'Rusak' : 'Baik'}
                       </span>

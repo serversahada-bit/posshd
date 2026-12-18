@@ -15,6 +15,7 @@ type InventoryItem = {
   sku: string | null;
   price: number;
   image_url: string | null;
+  linked_product_name: string | null;
   total_stock: number;
   warehouse_stocks: Record<string, number>;
 };
@@ -119,6 +120,9 @@ export default function InventoriBalancePage() {
                         <div>
                           <p className="font-bold text-slate-700">{item.name}</p>
                           <p className="text-xs text-slate-400 mt-0.5">Rp {Number(item.price).toLocaleString('id-ID')}</p>
+                          {item.linked_product_name ? (
+                            <p className="text-xs text-purple-600 mt-0.5">Jatah dari {item.linked_product_name}</p>
+                          ) : null}
                         </div>
                       </div>
                     </td>

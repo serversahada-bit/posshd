@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 
 import prisma from '@/lib/db';
+import { getGiftProductLink } from '@/lib/giftProductLink';
 import { saveUploadBuffer } from '@/lib/uploadStorage';
 
 export const dynamic = 'force-dynamic';
@@ -97,6 +98,18 @@ export async function POST(request: Request) {
 
     if (!itemType || !itemId || !warehouseId) {
       return NextResponse.json({ success: false, message: 'Item, tipe item, dan gudang wajib diisi.' }, { status: 400 });
+    }
+
+    // Barang masuk untuk hadiah yang terhubung dicatat di Produk Utama dulu, lalu dialokasikan.
+    const isIncoming = ['quantity_good', 'quantity_bad', 'quantity_change'].some((field) => Number(formData.get(field) || 0) > 0);
+    if (itemType === 'gift' && isIncoming) {
+      const link = await getGiftProductLink(prisma, itemId);
+      if (link) {
+        return NextResponse.json({
+          success: false,
+          message: `Stok hadiah ini diambil dari produk "${link.productName}". Tambah stok produknya dulu, lalu pakai menu Alokasi Hadiah.`,
+        }, { status: 400 });
+      }
     }
 
     let invoiceProofUrl: string | null = null;
